@@ -1,0 +1,6 @@
+**/__pycache__
+data/*
+.*
+sh_for_cluster/*
+.vscode/*
+tfpc_env/
