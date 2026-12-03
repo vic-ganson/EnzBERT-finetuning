@@ -7,6 +7,7 @@ Training type wich is define by the training manager
 What type of model do you want to start the training with, a pre trainned one or trained one from scratch
 * from_pre_trained
 * from_scratch
+* from_fine_tuned : start from a full fine-tuned task model (encoder + classification head). `path_model` points to the task model (e.g. `fine_tune_models/EnzBert_SwissProt_2021_04/classif_EC_pred_lvl_4.pth`) and `path_label_vocab` to its label vocab (`..._vocab.pth`); the head is copied class by class, matched by label name
 
 #### log_and_save.type
 * nb_batch
@@ -60,6 +61,7 @@ List of parameter(depend on the task.model.name)
 #### task.loss.name
 * CrossEntropy : A classical cross entropy loss
 * LM_CrossEntropy : A cross entropy design for the LM model, it propagate the loss only on mask token and not on all amino acid of the sequence
+* HierarchicalTreeDistance : `(1 - alpha) * CrossEntropy + alpha * expected EC tree distance` under the softmax, for EC number labels. `param` is alpha between 0 and 1 (0 = plain cross entropy, default 0.4)
 
 #### task.loss.param
 A number or str depend on task.loss.name  
@@ -71,6 +73,9 @@ A number or str depend on task.loss.name
 
 #### task.optimizer.lr
 Specify a floating number less than 1  
+
+#### task.max_grad_norm (optional)
+Specify a floating number, clip the gradient norm to this value before each optimizer step
 
 #### task.lr_scheduler
  * true

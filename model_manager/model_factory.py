@@ -94,6 +94,14 @@ class ModelFactory:
                 starting_model = TransformerEmbedder(starting_model, config.vocab["p"])
             else:
                 raise RuntimeError("type starting model inconnu")
+        elif config.starting_model.type == "from_fine_tuned":
+            # path_model is a full task model (embedder + classification head), e.g.
+            # fine_tune_models/EnzBert_SwissProt_2021_04/classif_EC_pred_lvl_4.pth
+            fine_tuned_model = torch.load(
+                config.root_models + config.starting_model.path_model,
+                map_location="cpu",
+            )
+            starting_model = fine_tuned_model.transformer_embedder
         else:
             # On load le modele
             starting_model = torch.load(
@@ -236,7 +244,57 @@ class ModelFactory:
         else:
             raise RuntimeError("type de model inconnu")
 
+        if config.starting_model.type == "from_fine_tuned":
+            self.transfer_classif_head(fine_tuned_model, model_classif, index)
+            del fine_tuned_model
+
         model_classif = model_classif.to("cpu")
         logging.info("Le model est sur %s", next(model_classif.parameters()).device)
 
         return model_classif
+
+    def transfer_classif_head(self, fine_tuned_model, model_classif, index):
+        """
+        Copy the classification head of a fine-tuned model into the new model, class by
+        class, matching labels by name through the two label vocabularies (the new
+        vocab is rebuilt from the dataset, so indices are not guaranteed to match).
+        Classes absent from the old vocab keep their fresh initialisation.
+        """
+        path_old_vocab = getattr(self.config.starting_model, "path_label_vocab", None)
+        if path_old_vocab is None:
+            raise RuntimeError(
+                "starting_model.path_label_vocab is required with from_fine_tuned"
+            )
+        old_vocab = torch.load(self.config.root_models + path_old_vocab)
+        new_vocab = self.dataset_manager.get_vocab(index)
+        pairs = [
+            (new_idx, old_vocab[label])
+            for label, new_idx in new_vocab.items()
+            if label in old_vocab
+        ]
+        old_state = fine_tuned_model.state_dict()
+        new_state = model_classif.state_dict()
+        head_keys = [
+            key
+            for key in new_state
+            if not key.startswith("transformer_embedder.")
+            and key in old_state
+            and new_state[key].dim() >= 1
+            and new_state[key].shape[0] == len(new_vocab)
+            and old_state[key].shape[0] == len(old_vocab)
+        ]
+        if not head_keys:
+            raise RuntimeError("No per-class head parameters found to transfer")
+        new_idx = torch.tensor([p[0] for p in pairs], dtype=torch.long)
+        old_idx = torch.tensor([p[1] for p in pairs], dtype=torch.long)
+        with torch.no_grad():
+            for key in head_keys:
+                new_state[key][new_idx] = old_state[key][old_idx].to(new_state[key].dtype)
+        model_classif.load_state_dict(new_state)
+        logging.info(
+            "Transferred head %s for %d/%d classes (%d new classes freshly initialised)",
+            head_keys,
+            len(pairs),
+            len(new_vocab),
+            len(new_vocab) - len(pairs),
+        )

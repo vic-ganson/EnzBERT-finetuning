@@ -52,7 +52,7 @@ class ConfigManager:
                 setattr(self, key, new_list)
 
         # Load vocab
-        if self.starting_model.type == "from_pre_trained":
+        if self.starting_model.type in ("from_pre_trained", "from_fine_tuned"):
             self.vocab = torch.load(self.root_models + self.starting_model.path_vocab)
         elif self.starting_model.type == "from_scratch":
             self.vocab = None

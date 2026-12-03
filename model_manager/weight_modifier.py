@@ -20,6 +20,7 @@ from losses.squared_sum_loss_just_exp_weights import SquaredSumLossJustExpWeight
 from losses.sum_loss_just_exp_weights import SumLossJustExpWeights
 from losses.BCE_with_ignore_index import BCEWithIgnoreIndex
 from losses.BCE_with_ignore_index_with_weights import BCEWithIgnoreIndexWithWeights
+from losses.hierarchical_tree_distance_loss import HierarchicalTreeDistanceLoss
 
 
 class WeightModifier:
@@ -34,6 +35,7 @@ class WeightModifier:
         self.lr_schedulers = []
         self.nb_step_i = []
         self.all_nb_steps_to_complete_theorical_batch = []
+        self.max_grad_norms = []
         for index, task_param in enumerate(config.tasks):
             loss = self.create_loss(task_param.loss, datasets_manager, index)
             # loss = loss.to(config.device)
@@ -57,6 +59,9 @@ class WeightModifier:
             )
 
             self.nb_step_i.append(0)
+
+            # Optional gradient clipping (task.max_grad_norm), applied before each step
+            self.max_grad_norms.append(getattr(task_param, "max_grad_norm", None))
 
     def create_loss(self, loss_param, datasets_manager, index):
         if loss_param["name"] == "CrossEntropy":
@@ -85,6 +90,11 @@ class WeightModifier:
             loss = L2LossMinSumNorm(datasets_manager.get_nb_labels(index))
         elif loss_param["name"] == "L1LossSoftmax":
             loss = L1LossSoftmax(datasets_manager.get_nb_labels(index))
+        elif loss_param["name"] == "HierarchicalTreeDistance":
+            # param = alpha, weight of the expected EC tree distance (0 = plain CE)
+            alpha = 0.4 if loss_param["param"] == "" else float(loss_param["param"])
+            logging.info("Loading HierarchicalTreeDistance loss with alpha=%s", alpha)
+            loss = HierarchicalTreeDistanceLoss(datasets_manager.get_vocab(index), alpha)
         elif loss_param["name"] == "LabelSmoothing":
             loss = LabelSmoothLoss(smoothing=loss_param["param"])
         elif loss_param["name"] == "SumLossJustWeights":
@@ -193,6 +203,7 @@ class WeightModifier:
             == 0
         ):
             logging.debug("Je mets à jours les poids du réseaux")
+            self.clip_gradients(ind_task)
             self.optimizers[ind_task].step()
             self.optimizers[ind_task].zero_grad()
         return loss.cpu().detach().item()
@@ -203,6 +214,16 @@ class WeightModifier:
             # Because we use a dataparallel wraper
             loss = loss.sum()
         return loss.cpu().detach().item()
+
+    def clip_gradients(self, ind_task):
+        max_norm = self.max_grad_norms[ind_task]
+        if max_norm is not None:
+            params = [
+                param
+                for group in self.optimizers[ind_task].param_groups
+                for param in group["params"]
+            ]
+            torch.nn.utils.clip_grad_norm_(params, max_norm)
 
     def calc_loss(self, ind_task, output, target):
         output = output.cpu()
@@ -219,6 +240,7 @@ class WeightModifier:
                 quand même prendre en compte les derniers exemples, par contre cela leurs \
                     donne un peu plus d'importance"
         )
+        self.clip_gradients(ind_task)
         self.optimizers[ind_task].step()
         self.optimizers[ind_task].zero_grad()
 

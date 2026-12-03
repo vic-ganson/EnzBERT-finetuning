@@ -1,7 +1,6 @@
 """
 This module define MetricAccuracy
 """
-import imp
 import logging
 
 import torch
